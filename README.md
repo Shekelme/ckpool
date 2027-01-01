@@ -5,12 +5,19 @@ by Con Kolivas
 Ultra low overhead massively scalable multi-process, multi-threaded modular
 bitcoin mining pool, proxy, passthrough, and library in c for Linux.
 
-CKPOOL is code provided free of charge under the GPLv3 license but its
-development is mostly paid for by commissioned funding, and the pool by default
-contributes 0.5% of solved blocks in pool mode to the development team. Please
-consider leaving this contribution in the code if you are running it on a pool
-or contributing to the authors listed in [AUTHORS](AUTHORS) if you use this code
-to aid funding further development.
+## About this fork
+
+This is an experimental reliability-focused fork of [Con Kolivas' CKPool](https://github.com/ckolivas/ckpool),
+modified on 2027-01-01. It preserves the original authorship and GPL license.
+See [HARDENING.md](HARDENING.md) for the scope, verified Regtest results and known limitations.
+It is not a production-qualified release.
+
+Upstream CKPool development is funded in part by voluntary donations to its authors.
+The upstream mainnet donation address is `bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`.
+This fork has a different maintainer donation address: `bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c`.
+Donations are optional and default to zero. On mainnet, the percentage and recipient
+must be explicitly configured together; upgrading an upstream config does not silently redirect donations.
+To support upstream instead, set the original recipient explicitly. See [AUTHORS](AUTHORS).
 
 ## License
 
@@ -19,9 +26,9 @@ GNU Public license V3. See included [COPYING](COPYING) for details.
 ## Bitcoind & solo mining download and quickstart
 
 ```bash
-wget https://api.bitbucket.org/2.0/repositories/ckolivas/ckpool/src/master/scripts/install-ckpool-solo.sh
-chmod +x install-ckpool-solo.sh
-sudo ./install-ckpool-solo.sh
+git clone https://github.com/Shekelme/ckpool.git
+cd ckpool
+# Review HARDENING.md and the installer before using it.
 ```
 
 ## Design
@@ -286,9 +293,12 @@ new network blocks and is 100 by default. It is intended to be a backup only
 for when the notifier is not set up and only polls if the `"notify"` field is
 not set on a btcd.
 
-`"donation"` : Optional percentage donation of block reward that goes to the
-developer of ckpool to assist in further development and maintenance of the
-code. Takes a floating point value and defaults to zero if not set.
+`"donation"` : Optional percentage donation of block reward. Defaults to zero. Mainnet requires
+an explicit `donation_address` as well.
+
+`"donation_address"` : Optional recipient address, validated by Bitcoin Core
+when donation is enabled. Set it explicitly for mainnet. The original testnet
+and Regtest defaults are preserved.
 
 `"nodeserver"` : This takes the same format as the serverurl array and specifies
 additional IPs/ports to bind to that will accept incoming requests for mining

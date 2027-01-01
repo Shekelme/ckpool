@@ -278,6 +278,7 @@ struct ckpool_instance {
 
 	/* Donation data */
 	char *donaddress; // Donation address
+	char *donaddress_override; // Explicit opt-in recipient from config
 	char *tndonaddress; // Testnet donation address
 	char *rtdonaddress; // Regtest donation address
 	bool donscript; // Donation is a script

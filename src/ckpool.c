@@ -1874,6 +1874,7 @@ static void parse_config(void)
 	yyjson_obj_get_int(&ckpool.maxsubclients, json_conf, "maxsubclients");
 	yyjson_obj_get_bool(&ckpool.reconnect, json_conf, "reconnect");
 	yyjson_obj_get_double(&ckpool.donation, json_conf, "donation");
+	yyjson_obj_get_string(&ckpool.donaddress_override, json_conf, "donation_address");
 	/* Avoid dust-sized donations */
 	if (ckpool.donation < 0.1)
 		ckpool.donation = 0;
@@ -2099,6 +2100,7 @@ static void report_config(void)
 	printf("btcaddress = %s\n", ckpool.btcaddress ? ckpool.btcaddress : "(none)");
 	printf("btcsig = %s\n", ckpool.btcsig ? ckpool.btcsig : "(none)");
 	printf("donation = %.2f\n", ckpool.donation);
+	printf("donation_address = %s\n", ckpool.donaddress_override ? ckpool.donaddress_override : "(not explicitly set; mainnet donation disabled)");
 
 	printf("mindiff = %"PRId64"\n", ckpool.mindiff);
 	printf("startdiff = %"PRId64"\n", ckpool.startdiff);
@@ -2369,7 +2371,7 @@ int main(int argc, char **argv)
 			ckpool.btcdpass[i] = strdup("pass");
 	}
 
-	ckpool.donaddress = "bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu";
+	ckpool.donaddress = "bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c";
 
 	/* Donations on testnet are meaningless but required for complete
 	 * testing. Testnet and regtest addresses */

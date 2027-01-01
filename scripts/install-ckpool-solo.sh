@@ -314,25 +314,18 @@ else
     assumevalid_line="assumevalid=$DEFAULT_ASSUMEVALID"
 fi
 
-# Prompt for donation to CKPool author
+# Fork donation: require a fresh opt-in, including when upgrading upstream.
+DONATION_ADDRESS="bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c"
 if [ -n "$existing_donation" ]; then
-    read -p "Support CKPool author with a donation on mined blocks? (Y/n, default: keep existing ${existing_donation}%): " donation_answer
-    if [[ "$donation_answer" =~ ^[Nn]$ ]]; then
-        donation_line=""
-        echo "Donation disabled."
-    else
-        donation_line="\"donation\" : $existing_donation,"
-        echo "Keeping the existing ${existing_donation}% donation. Thank you for supporting CKPool development!"
-    fi
+    echo "Previous donation percentage: ${existing_donation}%. It will not be automatically redirected."
+fi
+read -p "Donate 0.5% of mined block rewards to the fork maintainer ($DONATION_ADDRESS)? (y/N): " donation_answer
+if [[ "$donation_answer" =~ ^[Yy]$ ]]; then
+    donation_line='"donation" : 0.5, "donation_address" : "'"$DONATION_ADDRESS"'",'
+    echo "Donation of 0.5% explicitly enabled to $DONATION_ADDRESS."
 else
-    read -p "Support CKPool author with a 0.5% donation on mined blocks? (y/N, default: no): " donation_answer
-    if [[ "$donation_answer" =~ ^[Yy]$ ]]; then
-        donation_line='"donation" : 0.5,'
-        echo "Donation of 0.5% enabled. Thank you for supporting CKPool development!"
-    else
-        donation_line=""
-        echo "Donation disabled. You can enable it later in $CKPOOL_CONF."
-    fi
+    donation_line='"donation" : 0,'
+    echo "Donation disabled. You may set a percentage and explicit recipient in $CKPOOL_CONF later."
 fi
 
 # Prompt for coinbase signature
@@ -432,7 +425,7 @@ fi
 # download, the verification and the compile - happens while the existing
 # installation is still running and untouched.
 STAGE_DIR=$(mktemp -d /opt/.ckpool-build-XXXXXX)
-git clone https://bitbucket.org/ckolivas/ckpool.git "$STAGE_DIR/ckpool"
+git clone https://github.com/Shekelme/ckpool.git "$STAGE_DIR/ckpool"
 # autogen.sh fetches the bundled secp256k1 submodule, which SV2 needs for its
 # ellswift/schnorrsig support. --enable-sv2 makes configure fail loudly if the
 # SV2 dependencies are missing rather than silently building without it; the

@@ -11841,6 +11841,26 @@ void *stratifier(void *arg)
 			ckpool.regtest = true;
 		} else
 			LOGNOTICE("No valid donation address found");
+
+		/* Do not silently redirect an upstream configuration's donation to
+		 * this fork. Network detection above uses fixed network addresses,
+		 * independent of the optional replacement payout script. */
+		if (ckpool.donation > 0) {
+			if (ckpool.donaddress_override) {
+				if (!generator_checkaddr(ckpool.donaddress_override, &ckpool.donscript, &ckpool.donsegwit)) {
+					LOGEMERG("Fatal: configured donation_address is invalid for this node");
+					goto out;
+				}
+				ckpool.donaddress = ckpool.donaddress_override;
+				ckpool.donvalid = true;
+				sdata->dontxnlen = address_to_txn(sdata->dontxnbin, ckpool.donaddress, ckpool.donscript, ckpool.donsegwit);
+			} else if (ckpool.donaddress != ckpool.tndonaddress && ckpool.donaddress != ckpool.rtdonaddress) {
+				LOGWARNING("Mainnet donation disabled: explicitly set donation_address to opt in");
+				ckpool.donation = 0;
+			}
+			if (ckpool.donvalid && ckpool.donation > 0)
+				LOGNOTICE("Donation enabled: %.2f percent to %s", ckpool.donation, ckpool.donaddress);
+		}
 	}
 
 	randomiser = time(NULL);

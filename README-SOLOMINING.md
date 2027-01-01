@@ -3,9 +3,9 @@
 ## All-in-one solo mining quickstart
 
 ```bash
-wget https://api.bitbucket.org/2.0/repositories/ckolivas/ckpool/src/master/scripts/install-ckpool-solo.sh
-chmod +x install-ckpool-solo.sh
-sudo ./install-ckpool-solo.sh
+git clone https://github.com/Shekelme/ckpool.git
+cd ckpool
+# Experimental fork: review HARDENING.md before running any installer.
 ```
 NOTE: The IPC version is tied to the bitcoin core version and the current code
 is designed for use with Bitcoin Core version 32.x.
@@ -69,14 +69,14 @@ at any time to print the V1 and V2 mining addresses, including the authority
 public key. Before the blockchain has finished syncing ckpool has not started
 yet and the key does not exist, so run it again once mining begins.
 
-You will be given the option to enable donation to the ckpool author, and a
-custom signature to be added to any solved blocks.
+You will be asked to explicitly opt in to a donation to this fork's maintainer,
+and to set a custom signature for solved blocks. Donation defaults to zero.
 
 The installer can be re-run at any time to update an existing installation. It
 keeps the blockchain data, the SV2 keys and the ckpool logs, reuses the existing
 RPC credentials, and offers every previous setting as the default answer, so
-pressing enter through the prompts updates the software without changing the
-configuration. The previous `bitcoin.conf` and `ckpool.conf` are saved as
+pressing enter preserves most previous settings. The donation setting deliberately
+requires a fresh opt-in and defaults to disabled. The previous `bitcoin.conf` and `ckpool.conf` are saved as
 `.bak` alongside the new ones. Nothing running is stopped or replaced until the
 new version has been downloaded, verified and built, and changing the pruning of
 a node that already holds block data requires an explicit confirmation, since
@@ -190,15 +190,17 @@ You can define a signature to be mined into any blocks you solved as follows:
 "btcsig" : "/mined by ck/",
 ```
 
-You may wish to enable a donation to the author of ckpool with any blocks found
-as a percentage (such as 0.5%) as follows:
+Donations to the fork maintainer are optional and disabled by default.
+To opt in on mainnet, explicitly configure both fields:
 
 ```json
 "donation" : 0.5,
+"donation_address" : "bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c",
 ```
 
-Donation is completely optional and disabled by default, but most appreciated.
-0.5% would be a reasonable value.
+To support the original CKPool developers instead, set `donation_address` to
+`bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`. A previous upstream percentage alone will not enable a donation on mainnet.
+The original test network default recipients remain unchanged.
 
 By default ckpool binds to every local IP address on the hardware it's run on,
 but you can restrict it to certain addresses or change the port it runs on as
