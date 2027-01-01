@@ -11842,20 +11842,38 @@ void *stratifier(void *arg)
 		} else
 			LOGNOTICE("No valid donation address found");
 
-		/* Do not silently redirect an upstream configuration's donation to
-		 * this fork. Network detection above uses fixed network addresses,
-		 * independent of the optional replacement payout script. */
+		/* Do not silently redirect a previous upstream percentage alone.
+		 * Keep the validated network default intact until an explicit
+		 * override has been validated and converted to a payout script. */
+		ckpool.donvalid = ckpool.donvalid && sdata->dontxnlen > 0;
 		if (ckpool.donation > 0) {
 			if (ckpool.donaddress_override) {
-				if (!generator_checkaddr(ckpool.donaddress_override, &ckpool.donscript, &ckpool.donsegwit)) {
-					LOGEMERG("Fatal: configured donation_address is invalid for this node");
-					goto out;
+				bool script = false, segwit = false;
+				char txn[sizeof(sdata->dontxnbin)];
+				int len = 0;
+
+				if (generator_checkaddr(ckpool.donaddress_override, &script, &segwit))
+					len = address_to_txn(txn, ckpool.donaddress_override, script, segwit);
+				if (len > 0 && (size_t)len <= sizeof(txn)) {
+					ckpool.donaddress = ckpool.donaddress_override;
+					ckpool.donscript = script;
+					ckpool.donsegwit = segwit;
+					ckpool.donvalid = true;
+					memcpy(sdata->dontxnbin, txn, len);
+					sdata->dontxnlen = len;
+				} else if (ckpool.donvalid) {
+					LOGWARNING("Configured donation_address could not be validated or encoded; using default %s (%.2f percent)",
+						   ckpool.donaddress, ckpool.donation);
+				} else {
+					LOGWARNING("Configured donation_address and network default unavailable; donation disabled");
+					ckpool.donation = 0;
 				}
-				ckpool.donaddress = ckpool.donaddress_override;
-				ckpool.donvalid = true;
-				sdata->dontxnlen = address_to_txn(sdata->dontxnbin, ckpool.donaddress, ckpool.donscript, ckpool.donsegwit);
 			} else if (ckpool.donaddress != ckpool.tndonaddress && ckpool.donaddress != ckpool.rtdonaddress) {
 				LOGWARNING("Mainnet donation disabled: explicitly set donation_address to opt in");
+				ckpool.donation = 0;
+			}
+			if (!ckpool.donvalid && ckpool.donation > 0) {
+				LOGWARNING("No valid donation payout script; donation disabled");
 				ckpool.donation = 0;
 			}
 			if (ckpool.donvalid && ckpool.donation > 0)

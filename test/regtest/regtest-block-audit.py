@@ -128,6 +128,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("first", type=int, nargs="?", default=106)
     parser.add_argument("last", type=int, nargs="?", default=111)
+    parser.add_argument("--config", type=Path, default=LAB / "ckpool-regtest.conf",
+                        help="configuration used to mine the audited block(s)")
     args = parser.parse_args()
     if not 17 <= args.first <= args.last or args.last-args.first > 100:
         parser.error("use an audited Regtest range (maximum 101 blocks)")
@@ -140,15 +142,21 @@ def main():
     valid = rpc("validateaddress", addr)
     if not valid.get("isvalid") or not addr.startswith("bcrt1"):
         parser.error("invalid lab mining address")
-    config = json.loads((LAB/"ckpool-regtest.conf").read_text(), parse_float=Decimal)
+    config = json.loads(args.config.read_text(), parse_float=Decimal)
     donation = Decimal(config.get("donation", 0))
     if not 0 <= donation < 100:
         parser.error("invalid donation configuration")
     donation_script = None
     if donation > 0:
-        donation_info = rpc("validateaddress", config.get("donation_address", DONATION_ADDRESS))
+        configured = config.get("donation_address", DONATION_ADDRESS)
+        if not isinstance(configured, str):
+            configured = DONATION_ADDRESS
+        donation_info = rpc("validateaddress", configured)
         if not donation_info.get("isvalid"):
-            parser.error("invalid expected Regtest donation address")
+            print(f"Invalid configured recipient: expecting Regtest default {DONATION_ADDRESS}")
+            donation_info = rpc("validateaddress", DONATION_ADDRESS)
+        if not donation_info.get("isvalid"):
+            parser.error("invalid expected Regtest default donation address")
         donation_script = donation_info["scriptPubKey"]
         if donation_script == valid["scriptPubKey"]:
             parser.error("miner and donation addresses coincide; audit needs separate handling")

@@ -8,7 +8,7 @@ bitcoin mining pool, proxy, passthrough, and library in c for Linux.
 ## About this fork
 
 This is an experimental reliability-focused fork of [Con Kolivas' CKPool](https://github.com/ckolivas/ckpool),
-modified on 2027-01-01. It preserves the original authorship and GPL license.
+modified on 2027-01-01 and 2027-01-02. It preserves the original authorship and GPL license.
 See [HARDENING.md](HARDENING.md) for the scope, verified Regtest results and known limitations.
 It is not a production-qualified release.
 
@@ -17,6 +17,9 @@ The upstream mainnet donation address is `bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fp
 This fork has a different maintainer donation address: `bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c`.
 Donations are optional and default to zero. On mainnet, the percentage and recipient
 must be explicitly configured together; upgrading an upstream config does not silently redirect donations.
+**An explicitly configured but invalid/unverifiable recipient falls back to the
+validated network default (the fork maintainer on mainnet), with a startup warning.**
+If neither recipient can be validated or encoded, donations are disabled and mining continues.
 To support upstream instead, set the original recipient explicitly. See [AUTHORS](AUTHORS).
 
 ## License
@@ -298,7 +301,9 @@ an explicit `donation_address` as well.
 
 `"donation_address"` : Optional recipient address, validated by Bitcoin Core
 when donation is enabled. Set it explicitly for mainnet. The original testnet
-and Regtest defaults are preserved.
+and Regtest defaults are preserved. If the explicit recipient cannot be validated
+or encoded, the network default is used with a warning; if that is unavailable,
+donation is disabled. See the startup log for the effective recipient.
 
 `"nodeserver"` : This takes the same format as the serverurl array and specifies
 additional IPs/ports to bind to that will accept incoming requests for mining

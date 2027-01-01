@@ -200,7 +200,10 @@ To opt in on mainnet, explicitly configure both fields:
 
 To support the original CKPool developers instead, set `donation_address` to
 `bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`. A previous upstream percentage alone will not enable a donation on mainnet.
-The original test network default recipients remain unchanged.
+The original test network default recipients remain unchanged. An explicitly
+configured invalid/unverifiable recipient falls back to the validated default
+for the current network with a warning. If neither is usable, donations are
+disabled, not mining. Check the effective recipient in the startup log.
 
 By default ckpool binds to every local IP address on the hardware it's run on,
 but you can restrict it to certain addresses or change the port it runs on as

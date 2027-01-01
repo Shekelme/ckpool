@@ -41,6 +41,10 @@ has been tested, and no claim of exhaustive security review is made.
    explicit configuration together. Example config defaults to zero. See
    README for upstream and fork recipients. Testnet and Regtest default
    recipients remain unchanged. The installer prompts for a fresh opt-in.
+   As of 2027-01-02, an explicit but invalid/unverifiable recipient falls back
+   to the validated network default with a warning. No usable recipient means
+   donation is disabled; mining continues. This behavior requires Regtest
+   qualification.
 
 ## Evidence from the lab, 2027-01-01
 
