@@ -15,6 +15,31 @@
 ckpool_t ckpool;
 #ifdef HAVE_CAPNP
 void mining_block_template_destroy(mining_block_template __maybe_unused *t) { abort(); }
+/* Match the IPC shim's malloc/free ownership contract. This test links
+ * selected stratifier functions without the C++ IPC transport. */
+static unsigned int cached_blocks_freed;
+void mining_ipc_block_free(unsigned char *block)
+{
+	if (block)
+		cached_blocks_freed++;
+	free(block);
+}
+
+static void test_clear_cached_ipc_workbase(void)
+{
+	workbase_t *wb = ckzalloc(sizeof(*wb));
+	unsigned int before = cached_blocks_freed;
+
+	wb->ipc_block = ckalloc(1);
+	wb->ipc_block_len = 1;
+	clear_workbase(wb);
+	assert(cached_blocks_freed == before + 1);
+
+	/* Non-IPC workbases have no cached buffer. */
+	wb = ckzalloc(sizeof(*wb));
+	clear_workbase(wb);
+	assert(cached_blocks_freed == before + 1);
+}
 #endif
 void yyjson_mut_doc_free(yyjson_mut_doc __maybe_unused *doc) { abort(); }
 
@@ -295,6 +320,9 @@ int main(void)
 	int64_t pending = 0, total = 0;
 	int i;
 
+#ifdef HAVE_CAPNP
+	test_clear_cached_ipc_workbase();
+#endif
 	test_client_rejects();
 #ifdef HAVE_SV2
 	test_queued_custom_tip();
