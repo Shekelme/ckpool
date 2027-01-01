@@ -11842,9 +11842,8 @@ void *stratifier(void *arg)
 		} else
 			LOGNOTICE("No valid donation address found");
 
-		/* Do not silently redirect a previous upstream percentage alone.
-		 * Keep the validated network default intact until an explicit
-		 * override has been validated and converted to a payout script. */
+		/* Preserve the network default until the configured recipient is
+		 * validated and encoded. An invalid override restores both defaults. */
 		ckpool.donvalid = ckpool.donvalid && sdata->dontxnlen > 0;
 		if (ckpool.donation > 0) {
 			if (ckpool.donaddress_override) {
@@ -11861,24 +11860,22 @@ void *stratifier(void *arg)
 					ckpool.donvalid = true;
 					memcpy(sdata->dontxnbin, txn, len);
 					sdata->dontxnlen = len;
-				} else if (ckpool.donvalid) {
+				} else {
+					ckpool.donation = CKPOOL_DEFAULT_DONATION;
 					LOGWARNING("Configured donation_address could not be validated or encoded; using default %s (%.2f percent)",
 						   ckpool.donaddress, ckpool.donation);
-				} else {
-					LOGWARNING("Configured donation_address and network default unavailable; donation disabled");
-					ckpool.donation = 0;
 				}
-			} else if (ckpool.donaddress != ckpool.tndonaddress && ckpool.donaddress != ckpool.rtdonaddress) {
-				LOGWARNING("Mainnet donation disabled: explicitly set donation_address to opt in");
-				ckpool.donation = 0;
 			}
-			if (!ckpool.donvalid && ckpool.donation > 0) {
-				LOGWARNING("No valid donation payout script; donation disabled");
-				ckpool.donation = 0;
+			/* A broken internal default or unavailable validation is not a
+			 * user-input error. Never publish an enabled payout with an
+			 * unverified script, nor silently turn it into zero percent. */
+			if (!ckpool.donvalid) {
+				LOGEMERG("Fatal: no validated donation payout script; cannot safely publish jobs");
+				goto out;
 			}
-			if (ckpool.donvalid && ckpool.donation > 0)
-				LOGNOTICE("Donation enabled: %.2f percent to %s", ckpool.donation, ckpool.donaddress);
-		}
+			LOGNOTICE("Donation enabled: %.2f percent to %s", ckpool.donation, ckpool.donaddress);
+		} else
+			LOGNOTICE("Donation explicitly disabled (0 percent)");
 	}
 
 	randomiser = time(NULL);

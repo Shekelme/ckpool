@@ -69,14 +69,16 @@ at any time to print the V1 and V2 mining addresses, including the authority
 public key. Before the blockchain has finished syncing ckpool has not started
 yet and the key does not exist, so run it again once mining begins.
 
-You will be asked to explicitly opt in to a donation to this fork's maintainer,
-and to set a custom signature for solved blocks. Donation defaults to zero.
+You will be asked about the default 2% donation to this fork's maintainer
+and a custom signature for solved blocks. You may explicitly disable donations.
 
 The installer can be re-run at any time to update an existing installation. It
 keeps the blockchain data, the SV2 keys and the ckpool logs, reuses the existing
 RPC credentials, and offers every previous setting as the default answer, so
-pressing enter preserves most previous settings. The donation setting deliberately
-requires a fresh opt-in and defaults to disabled. The previous `bitcoin.conf` and `ckpool.conf` are saved as
+pressing enter preserves most previous settings. The installer shows the
+donation percentage and new recipient, defaults to 2%, and preserves a previously
+explicit zero if you accept the keep-disabled prompt. Custom donation settings
+can be edited in the resulting config. The previous `bitcoin.conf` and `ckpool.conf` are saved as
 `.bak` alongside the new ones. Nothing running is stopped or replaced until the
 new version has been downloaded, verified and built, and changing the pruning of
 a node that already holds block data requires an explicit confirmation, since
@@ -190,20 +192,23 @@ You can define a signature to be mined into any blocks you solved as follows:
 "btcsig" : "/mined by ck/",
 ```
 
-Donations to the fork maintainer are optional and disabled by default.
-To opt in on mainnet, explicitly configure both fields:
+The fork defaults to a 2% donation of the full block reward to the maintainer.
+The following settings explicitly select the default:
 
 ```json
-"donation" : 0.5,
+"donation" : 2.0,
 "donation_address" : "bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c",
 ```
 
+Set `"donation": 0` to disable donations. Valid positive percentages are 0.1–99.9.
 To support the original CKPool developers instead, set `donation_address` to
-`bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`. A previous upstream percentage alone will not enable a donation on mainnet.
-The original test network default recipients remain unchanged. An explicitly
-configured invalid/unverifiable recipient falls back to the validated default
-for the current network with a warning. If neither is usable, donations are
-disabled, not mining. Check the effective recipient in the startup log.
+`bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`.
+Missing individual settings use their defaults. An invalid supplied value
+restores both defaults (2% and the network default recipient), with a startup
+warning, unless donation was explicitly set to zero.
+The test network default recipients remain unchanged.
+A failure to obtain any validated payout script is an internal startup error.
+Check the effective recipient and percentage in the startup log before mining.
 
 By default ckpool binds to every local IP address on the hardware it's run on,
 but you can restrict it to certain addresses or change the port it runs on as

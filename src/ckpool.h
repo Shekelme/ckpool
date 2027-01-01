@@ -22,6 +22,9 @@
 #include "yyjson_util.h"
 
 #define RPC_TIMEOUT 60
+#define CKPOOL_DEFAULT_DONATION 2.0
+#define CKPOOL_MIN_DONATION 0.1
+#define CKPOOL_MAX_DONATION 99.9
 
 struct ckpool_instance;
 typedef struct ckpool_instance ckpool_t;
@@ -278,7 +281,7 @@ struct ckpool_instance {
 
 	/* Donation data */
 	char *donaddress; // Donation address
-	char *donaddress_override; // Explicit opt-in recipient from config
+	char *donaddress_override; // Optional recipient from config
 	char *tndonaddress; // Testnet donation address
 	char *rtdonaddress; // Regtest donation address
 	bool donscript; // Donation is a script

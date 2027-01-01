@@ -1793,6 +1793,43 @@ out:
 }
 
 
+/* An explicit zero takes precedence over all recipient settings.
+ * Missing values use individual defaults; an invalid supplied value
+ * restores both defaults rather than mixing a bad config with an override. */
+static void parse_donation_config(yyjson_val *conf)
+{
+	yyjson_val *percent = yyjson_obj_get(conf, "donation");
+	yyjson_val *recipient = yyjson_obj_get(conf, "donation_address");
+	double pct = CKPOOL_DEFAULT_DONATION;
+
+	ckpool.donation = CKPOOL_DEFAULT_DONATION;
+	if (percent) {
+		if (!yyjson_is_num(percent))
+			goto invalid;
+		pct = yyjson_get_num(percent);
+		if (pct == 0) {
+			ckpool.donation = 0;
+			return;
+		}
+		if (!(pct >= CKPOOL_MIN_DONATION && pct <= CKPOOL_MAX_DONATION))
+			goto invalid;
+	}
+	if (recipient) {
+		const char *address = yyjson_get_str(recipient);
+
+		if (!address || !*address || strlen(address) != yyjson_get_len(recipient))
+			goto invalid;
+		ckpool.donaddress_override = strdup(address);
+		if (!ckpool.donaddress_override)
+			goto invalid;
+	}
+	ckpool.donation = pct;
+	return;
+invalid:
+	LOGWARNING("Invalid donation configuration; using network default recipient and %.2f percent",
+		   CKPOOL_DEFAULT_DONATION);
+}
+
 static void parse_config(void)
 {
 	yyjson_val *json_conf, *arr_val;
@@ -1805,6 +1842,7 @@ static void parse_config(void)
 	 * yyjson_obj_get_bool only writes when the key is present, so this
 	 * survives unless the config overrides it. */
 	ckpool.reconnect = true;
+	ckpool.donation = CKPOOL_DEFAULT_DONATION;
 
 	doc = yyjson_read_file(ckpool.config, YYJSON_READ_STOP_WHEN_DONE, NULL, &err_val);
 	if (!doc) {
@@ -1873,13 +1911,7 @@ static void parse_config(void)
 	yyjson_obj_get_int(&ckpool.maxusers, json_conf, "maxusers");
 	yyjson_obj_get_int(&ckpool.maxsubclients, json_conf, "maxsubclients");
 	yyjson_obj_get_bool(&ckpool.reconnect, json_conf, "reconnect");
-	yyjson_obj_get_double(&ckpool.donation, json_conf, "donation");
-	yyjson_obj_get_string(&ckpool.donaddress_override, json_conf, "donation_address");
-	/* Avoid dust-sized donations */
-	if (ckpool.donation < 0.1)
-		ckpool.donation = 0;
-	else if (ckpool.donation > 99.9)
-		ckpool.donation = 99.9;
+	parse_donation_config(json_conf);
 	arr_val = yyjson_obj_get(json_conf, "proxy");
 	if (arr_val && yyjson_is_arr(arr_val)) {
 		arr_size = yyjson_arr_size(arr_val);
@@ -2100,7 +2132,7 @@ static void report_config(void)
 	printf("btcaddress = %s\n", ckpool.btcaddress ? ckpool.btcaddress : "(none)");
 	printf("btcsig = %s\n", ckpool.btcsig ? ckpool.btcsig : "(none)");
 	printf("donation = %.2f\n", ckpool.donation);
-	printf("donation_address = %s\n", ckpool.donaddress_override ? ckpool.donaddress_override : "(not explicitly set; mainnet donation disabled)");
+	printf("donation_address = %s\n", ckpool.donaddress_override ? ckpool.donaddress_override : "(network default; effective recipient resolved at startup)");
 
 	printf("mindiff = %"PRId64"\n", ckpool.mindiff);
 	printf("startdiff = %"PRId64"\n", ckpool.startdiff);

@@ -1,13 +1,15 @@
 # CKPool Hardened — experimental snapshot
 
-Modified 2027-01-01. Upstream: Con Kolivas and contributors, CKPool 1.9.2,
+Modified 2027-01-01 and 2027-01-02. Upstream: Con Kolivas and contributors, CKPool 1.9.2,
 commit [c7f288b](https://github.com/ckolivas/ckpool/commit/c7f288b121c8c25bb48a3dab3a2b46a42afa802c).
 The original copyright, AUTHORS and GPLv3 license are retained.
 
 **Not production-qualified.** The five core changes below were tested together
-incrementally in an isolated Bitcoin Core 32.1 Regtest lab. The donation opt-in
-and public documentation changes were added afterwards and have not yet been
-integrated into that lab build. No real BTC was mined, no mainnet deployment
+incrementally in an isolated Bitcoin Core 32.1 Regtest lab. The initial public snapshot subsequently compiled with Mining IPC and SV2;
+all 21 stock tests passed after a test-only IPC cleanup link fix. Normal
+zero, default-recipient 0.5%, and custom-recipient 0.5% payouts were verified
+on blocks 122–124 before the latest donation policy. The revised 2% default
+and invalid-input fallback still require fresh Regtest qualification. No real BTC was mined, no mainnet deployment
 has been tested, and no claim of exhaustive security review is made.
 
 ## Changes and rationale
@@ -37,14 +39,14 @@ has been tested, and no claim of exhaustive security review is made.
    validates candidates, retries A/B in parallel, retains pending files until
    both nodes know the block, archives active/side branches, and tracks reorgs.
    It uses only fixed, local Regtest endpoints, not production RPC.
-7. **Donation migration.** Mainnet percentage and recipient now require
-   explicit configuration together. Example config defaults to zero. See
-   README for upstream and fork recipients. Testnet and Regtest default
-   recipients remain unchanged. The installer prompts for a fresh opt-in.
-   As of 2027-01-02, an explicit but invalid/unverifiable recipient falls back
-   to the validated network default with a warning. No usable recipient means
-   donation is disabled; mining continues. This behavior requires Regtest
-   qualification.
+7. **Donation policy (2027-01-02).** The default is 2% to the fork maintainer
+   on mainnet; explicit numeric zero disables it. Valid positive percentages
+   (0.1–99.9) and valid recipients are configurable. Missing individual
+   settings select their defaults. Invalid supplied values restore both 2%
+   and the validated network default, with a warning. Existing test network
+   default recipients remain unchanged. Internal failure to obtain a usable
+   script prevents publication of jobs rather than silently dropping the payout.
+   Scope: pool-generated coinbases; existing SV2 Job Declaration is unchanged.
 
 ## Evidence from the lab, 2027-01-01
 

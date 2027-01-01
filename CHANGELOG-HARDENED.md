@@ -3,9 +3,12 @@
 ## Unreleased (2027-01-02)
 
 - Fix IPC cache ownership link dependency in reject_stats and test cleanup.
-- Keep mining when an explicitly configured donation address cannot be
-  validated or encoded: warn and use the validated network default, or disable
-  donation if no usable recipient exists. Missing mainnet opt-in remains off.
+- Default to 2% and the fork maintainer's mainnet address; explicit numeric
+  zero disables donations. Valid positive percentage and recipient overrides
+  remain supported.
+- Invalid supplied donation fields restore both default settings, with a
+  warning. Continue mining with a validated default; never silently disable
+  an enabled donation because of an invalid override.
 - Allow the Regtest block audit to use a separate config and verify fallback.
 
 ## 1.9.2-hardened.1 (experimental snapshot, 2027-01-01)
@@ -22,5 +25,6 @@ Based on CKPool 1.9.2 at c7f288b121c8c25bb48a3dab3a2b46a42afa802c.
   attribution and donation option.
 - Document lab evidence and known limitations in HARDENING.md.
 
-The core patches were exercised in Regtest; the public snapshot and donation
-change require full build and additional Regtest qualification.
+The core patches were exercised in Regtest. The initial public snapshot
+passed all 21 stock tests after the link fix; blocks 122–124 passed payout
+audits. The revised default/fallback policy requires fresh qualification.

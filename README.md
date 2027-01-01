@@ -15,11 +15,15 @@ It is not a production-qualified release.
 Upstream CKPool development is funded in part by voluntary donations to its authors.
 The upstream mainnet donation address is `bc1q28kkr5hk4gnqe3evma6runjrd2pvqyp8fpwfzu`.
 This fork has a different maintainer donation address: `bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c`.
-Donations are optional and default to zero. On mainnet, the percentage and recipient
-must be explicitly configured together; upgrading an upstream config does not silently redirect donations.
-**An explicitly configured but invalid/unverifiable recipient falls back to the
-validated network default (the fork maintainer on mainnet), with a startup warning.**
-If neither recipient can be validated or encoded, donations are disabled and mining continues.
+**This fork defaults to a 2% donation to the fork maintainer on mainnet.**
+An explicit numeric `"donation": 0` disables donations, regardless of the address.
+A valid positive percentage (0.1–99.9) and a valid recipient can override the
+defaults. Missing individual settings take their defaults. Invalid supplied
+settings (other than an explicit zero) revert **both** to 2% and the validated
+network default, with a warning. A missing usable payout script is an internal
+startup error, not permission to publish an invalid coinbase.
+Review existing configurations before upgrading: a missing setting or invalid
+custom donation will now use the fork defaults.
 To support upstream instead, set the original recipient explicitly. See [AUTHORS](AUTHORS).
 
 ## License
@@ -296,14 +300,16 @@ new network blocks and is 100 by default. It is intended to be a backup only
 for when the notifier is not set up and only polls if the `"notify"` field is
 not set on a btcd.
 
-`"donation"` : Optional percentage donation of block reward. Defaults to zero. Mainnet requires
-an explicit `donation_address` as well.
+`"donation"` : Percentage of the block reward (subsidy plus fees), default
+2.0. Explicit numeric 0 disables donations. Positive values from 0.1 through
+99.9 are accepted.
 
-`"donation_address"` : Optional recipient address, validated by Bitcoin Core
-when donation is enabled. Set it explicitly for mainnet. The original testnet
-and Regtest defaults are preserved. If the explicit recipient cannot be validated
-or encoded, the network default is used with a warning; if that is unavailable,
-donation is disabled. See the startup log for the effective recipient.
+`"donation_address"` : Optional recipient address, defaulting to the fork
+maintainer on mainnet and the established network-specific addresses on test
+networks. Invalid supplied percentage or address restores both defaults with a
+warning, except that explicit zero takes precedence. Check the effective
+percentage and recipient in the startup log. This applies to pool-generated
+coinbases; existing SV2 Job Declaration behavior is not changed.
 
 `"nodeserver"` : This takes the same format as the serverurl array and specifies
 additional IPs/ports to bind to that will accept incoming requests for mining

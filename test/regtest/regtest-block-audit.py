@@ -143,24 +143,33 @@ def main():
     if not valid.get("isvalid") or not addr.startswith("bcrt1"):
         parser.error("invalid lab mining address")
     config = json.loads(args.config.read_text(), parse_float=Decimal)
-    donation = Decimal(config.get("donation", 0))
-    if not 0 <= donation < 100:
-        parser.error("invalid donation configuration")
+    raw_donation = config.get("donation", 2)
+    configured = config.get("donation_address", DONATION_ADDRESS)
+    # Mirror the documented policy, not the C implementation's internals.
+    # Booleans and numeric strings are not JSON numbers.
+    if isinstance(raw_donation, (int, Decimal)) and not isinstance(raw_donation, bool):
+        donation = Decimal(raw_donation)
+    else:
+        donation = Decimal(-1)
+    if not donation.is_finite() or (donation != 0 and not Decimal("0.1") <= donation <= Decimal("99.9")):
+        print("Invalid configured donation percentage: expecting 2% and Regtest default")
+        donation, configured = Decimal(2), DONATION_ADDRESS
     donation_script = None
     if donation > 0:
-        configured = config.get("donation_address", DONATION_ADDRESS)
-        if not isinstance(configured, str):
-            configured = DONATION_ADDRESS
+        if not isinstance(configured, str) or not configured or "\x00" in configured:
+            donation, configured = Decimal(2), DONATION_ADDRESS
+            print("Invalid configured recipient: expecting 2% and Regtest default")
         donation_info = rpc("validateaddress", configured)
         if not donation_info.get("isvalid"):
-            print(f"Invalid configured recipient: expecting Regtest default {DONATION_ADDRESS}")
+            print(f"Invalid configured recipient: expecting 2% and Regtest default {DONATION_ADDRESS}")
+            donation = Decimal(2)
             donation_info = rpc("validateaddress", DONATION_ADDRESS)
         if not donation_info.get("isvalid"):
             parser.error("invalid expected Regtest default donation address")
         donation_script = donation_info["scriptPubKey"]
         if donation_script == valid["scriptPubKey"]:
             parser.error("miner and donation addresses coincide; audit needs separate handling")
-    print(f"Regtest B, expected address: {addr}; configured donation: {donation}%")
+    print(f"Regtest B, expected address: {addr}; expected effective donation: {donation}%")
     print("All monetary amounts are satoshis. Historical blocks compared with current lab configuration.")
     ok = True
     for height in range(args.first, args.last+1):

@@ -314,19 +314,29 @@ else
     assumevalid_line="assumevalid=$DEFAULT_ASSUMEVALID"
 fi
 
-# Fork donation: require a fresh opt-in, including when upgrading upstream.
+# Fork donation: disclose the effective new recipient and default percentage.
 DONATION_ADDRESS="bc1qvpwekngeerq0pgg00m29du8xkrvr94m9lz2k4c"
 if [ -n "$existing_donation" ]; then
-    echo "Previous donation percentage: ${existing_donation}%. It will not be automatically redirected."
+    echo "Previous donation percentage: ${existing_donation}%. Check the new recipient and percentage before continuing."
 fi
-read -p "Donate 0.5% of mined block rewards to the fork maintainer ($DONATION_ADDRESS)? (y/N): " donation_answer
-if [[ "$donation_answer" =~ ^[Yy]$ ]]; then
-    donation_line='"donation" : 0.5, "donation_address" : "'"$DONATION_ADDRESS"'",'
-    echo "Donation of 0.5% explicitly enabled to $DONATION_ADDRESS."
+if [[ "$existing_donation" =~ ^0([.]0+)?$ ]]; then
+    read -p "Enable 2% donation to the fork maintainer ($DONATION_ADDRESS)? (y/N, keep disabled): " donation_answer
+    if [[ "$donation_answer" =~ ^[Yy]$ ]]; then
+        donation_answer=y
+    else
+        donation_answer=n
+    fi
 else
-    donation_line='"donation" : 0,'
-    echo "Donation disabled. You may set a percentage and explicit recipient in $CKPOOL_CONF later."
+    read -p "Donate 2% of mined block rewards to the fork maintainer ($DONATION_ADDRESS)? (Y/n, default: yes): " donation_answer
 fi
+if [[ "$donation_answer" =~ ^[Nn]$ ]]; then
+    donation_line='"donation" : 0,'
+    echo "Donation explicitly disabled."
+else
+    donation_line='"donation" : 2.0, "donation_address" : "'"$DONATION_ADDRESS"'",'
+    echo "Donation of 2% enabled to $DONATION_ADDRESS."
+fi
+echo "To customise, edit donation and donation_address in $CKPOOL_CONF."
 
 # Prompt for coinbase signature
 if [ -n "$existing_btcsig" ]; then
