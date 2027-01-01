@@ -337,7 +337,7 @@ out:
 bool get_blockhash(connsock_t *cs, int height, char *hash)
 {
 	yyjson_doc *doc;
-	yyjson_val *root, *res_val;
+	yyjson_val *root, *res_val, *err_val;
 	const char *res_ret;
 	char rpc_req[128];
 	bool ret = false;
@@ -351,6 +351,11 @@ bool get_blockhash(connsock_t *cs, int height, char *hash)
 	root = yyjson_doc_get_root(doc);
 	if (unlikely(!root)) {
 		LOGERR("Failed to get json root in response to getblockhash");
+		goto out;
+	}
+	err_val = yyjson_obj_get(root, "error");
+	if (err_val && !yyjson_is_null(err_val)) {
+		LOGWARNING("RPC error in getblockhash response");
 		goto out;
 	}
 	res_val = yyjson_obj_get(root, "result");
@@ -419,12 +424,12 @@ out:
 	return ret;
 }
 
-/* Make one submitblock call. Returns 1 if the node accepted the block (or
- * already had it), 0 if the node answered and rejected it, and -1 if no usable
- * answer came back, in which case the caller may retry elsewhere or later. */
+/* Make one submitblock call. Returns 1 if the node accepted or knew the
+ * block, 0 if it explicitly rejected it, -1 if no usable answer came back.
+ * Neither null nor duplicate establishes active-chain membership. */
 int submit_block(connsock_t *cs, const char *params)
 {
-	yyjson_val *root, *res_val;
+	yyjson_val *root, *res_val, *err_val;
 	const char *res_ret;
 	yyjson_doc *doc;
 	char *rpc_req;
@@ -444,6 +449,11 @@ int submit_block(connsock_t *cs, const char *params)
 		LOGERR("Failed to get json root in response to submitblock");
 		goto out;
 	}
+	err_val = yyjson_obj_get(root, "error");
+	if (err_val && !yyjson_is_null(err_val)) {
+		LOGWARNING("RPC error in submitblock response; submission unresolved");
+		goto out;
+	}
 	res_val = yyjson_obj_get(root, "result");
 	if (!res_val) {
 		LOGWARNING("Failed to get result in json response to submitblock");
@@ -453,17 +463,19 @@ int submit_block(connsock_t *cs, const char *params)
 		res_ret = yyjson_get_str(res_val);
 		if (res_ret && strlen(res_ret)) {
 			LOGWARNING("SUBMIT BLOCK RETURNED: %s", res_ret);
-			/* Consider duplicate response as an accepted block */
-			if (safecmp(res_ret, "duplicate")) {
-				ret = 0;
+			if (!strcmp(res_ret, "duplicate")) {
+				LOGWARNING("BLOCK ALREADY KNOWN (duplicate); active chain not verified");
+				ret = 1;
 				goto out;
 			}
+			ret = 0;
+			goto out;
 		} else {
 			LOGWARNING("SUBMIT BLOCK GOT NO RESPONSE!");
 			goto out;
 		}
 	}
-	LOGWARNING("BLOCK ACCEPTED!");
+	LOGWARNING("BLOCK ACCEPTED! Active chain not yet verified.");
 	ret = 1;
 out:
 	yyjson_doc_free(doc);

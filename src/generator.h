@@ -29,6 +29,7 @@ char *generator_get_txn(const char *hash);
 int generator_submitblock(const char *buf);
 void generator_preciousblock(const char *hash);
 bool generator_get_blockhash(int height, char *hash);
+bool generator_block_active(int height, const char *hash);
 void *generator(void *arg);
 
 #endif /* GENERATOR_H */

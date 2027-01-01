@@ -938,6 +938,7 @@ static void clear_workbase(workbase_t *wb)
 	if (wb->gbtdoc)
 		yyjson_doc_free(wb->gbtdoc);
 #ifdef HAVE_CAPNP
+	mining_ipc_block_free(wb->ipc_block);
 	if (wb->tmpl)
 		mining_block_template_destroy(wb->tmpl);
 #endif
@@ -1728,6 +1729,40 @@ static void gbt_witness_data(workbase_t *wb, yyjson_val *txn_array)
 }
 
 #ifdef HAVE_CAPNP
+/* Capture and validate framing of the exact template, while its source is
+ * reachable. Only the header and the first (coinbase) transaction will be
+ * replaced by the solved versions. Keep the original transaction count and
+ * the remaining transactions byte-for-byte, including witness data.
+ * This is called before publication; only clear_workbase frees the buffer. */
+static bool cache_ipc_block(workbase_t *wb, const uchar header[80])
+{
+	const uchar *p, *end;
+	size_t txlen;
+	uint64_t txns, i;
+
+	if (mining_ipc_template_block(wb->tmpl, &wb->ipc_block, &wb->ipc_block_len))
+		return false;
+	if (!wb->ipc_block || wb->ipc_block_len <= 80 ||
+	    wb->ipc_block_len > MINING_MAX_BLOCK_BYTES ||
+	    memcmp(wb->ipc_block, header, 80))
+		return false;
+	p = wb->ipc_block + 80;
+	end = wb->ipc_block + wb->ipc_block_len;
+	if (!sv2_read_compact_size(&p, end, &txns) || !txns ||
+	    txns > (uint64_t)(end - p))
+		return false;
+	wb->ipc_txcount_len = p - (wb->ipc_block + 80);
+	for (i = 0; i < txns; i++) {
+		if (p >= end || !sv2_bitcoin_tx_parse(p, end - p, &txlen, NULL, NULL) ||
+		    !txlen || txlen > (size_t)(end - p))
+			return false;
+		p += txlen;
+		if (!i)
+			wb->ipc_txns_offset = p - wb->ipc_block;
+	}
+	return p == end;
+}
+
 /* Build a workbase from the mining IPC interface (createNewBlock) instead of
  * getblocktemplate. Populates the same fields the GBT path does so that
  * generate_coinbase() and all downstream stratum handling work unchanged; the
@@ -1849,8 +1884,16 @@ static workbase_t *build_ipc_workbase(void)
 		yyjson_mut_arr_add_str(wb->yymerkle_doc, arr, &wb->merklehash[i][0]);
 	}
 
-	/* submitSolution reconstructs the block server-side, so no local
-	 * transaction data is required. */
+	/* Do not publish an IPC job unless it can also be assembled locally if
+	 * the source dies. A failed cache fetch/framing check triggers GBT. */
+	if (unlikely(!cache_ipc_block(wb, header))) {
+		LOGWARNING("Failed to cache IPC template for height %d, using getblocktemplate", wb->height);
+		clear_workbase(wb);
+		return NULL;
+	}
+	LOGINFO("Cached IPC block template for height %d, %zu bytes", wb->height, wb->ipc_block_len);
+
+	/* The cached binary block is separate from the GBT transaction fields. */
 	wb->txns = 0;
 	wb->txn_hashes = ckzalloc(1);
 
@@ -2548,42 +2591,77 @@ out:
 	free(fname);
 }
 
-/* Submit block data locally, absorbing and freeing gbt_block */
+/* Persist a complete candidate before any network submission. Keep the
+ * file even after acceptance: it is a recovery/audit record, not proof of
+ * acceptance. An I/O error must never prevent attempting submission. */
+static void save_pending_block(const char *gbt_block, const uchar *flip32, int height)
+{
+	char rhash[65], *fname, *tmp;
+	uchar swap256[32];
+	int fd, dirfd;
+	FILE *fp;
+	bool ok;
+
+	swap_256(swap256, flip32);
+	__bin2hex(rhash, swap256, 32);
+	ASPRINTF(&fname, "%spending-block-%d-%s.hex", ckpool.logdir, height, rhash);
+	ASPRINTF(&tmp, "%s.tmp.XXXXXX", fname);
+	fd = mkstemp(tmp);
+	if (fd < 0) {
+		LOGEMERG("Failed to create pending block file %s: %s", tmp, strerror(errno));
+		goto out;
+	}
+	fp = fdopen(fd, "w");
+	if (!fp) {
+		close(fd);
+		unlink(tmp);
+		LOGEMERG("Failed to open pending block stream %s", tmp);
+		goto out;
+	}
+	ok = fprintf(fp, "%s\n", gbt_block) >= 0;
+	if (fflush(fp) || fsync(fd))
+		ok = false;
+	if (fclose(fp))
+		ok = false;
+	if (!ok || rename(tmp, fname)) {
+		LOGEMERG("Failed to persist pending block %d %s", height, rhash);
+		unlink(tmp);
+		goto out;
+	}
+	dirfd = open(ckpool.logdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dirfd < 0) {
+		LOGEMERG("Pending block %s written but could not open directory for sync", fname);
+		goto out;
+	}
+	ok = fsync(dirfd) == 0;
+	close(dirfd);
+	if (ok)
+		LOGWARNING("Saved pending block %d %s to %s", height, rhash, fname);
+	else
+		LOGEMERG("Pending block %s written but directory sync failed", fname);
+out:
+	free(tmp);
+	free(fname);
+}
+
+/* Submit block data locally, absorbing and freeing gbt_block. Return true
+ * only when a configured node reports the candidate in its active chain. */
 static bool local_block_submit(char *gbt_block, const uchar *flip32, int height)
 {
-	char heighthash[68] = {}, rhash[68] = {};
+	char rhash[68] = {};
 	uchar swap256[32];
 	int submitted;
-	bool ret;
 
 	swap_256(swap256, flip32);
 	__bin2hex(rhash, swap256, 32);
 	submitted = generator_submitblock(gbt_block);
 	if (unlikely(submitted < 0))
 		save_unsubmitted_block(gbt_block, rhash, height);
-	ret = submitted > 0;
 	free(gbt_block);
+	/* Preserve the stale-block tie-break behaviour, then verify the result
+	 * even if submitblock returned null or duplicate. */
 	generator_preciousblock(rhash);
-
-	/* Check failures that may be inconclusive but were submitted via other
-	 * means or accepted due to precious block call. */
-	if (!ret) {
-		/* If the block is accepted locally, it means we may have
-		 * displaced a known block, and are now working on this fork.
-		 * This makes the most sense since if we solve the next block,
-		 * it validates this one as the best chain, orphaning the other
-		 * block. In the case of mainnet, it means we have found a stale
-		 * block and are trying to force ours ahead of the other. In
-		 * a low diff environment we may have successive blocks, and
-		 * this will be the last one solved locally. Trying to optimise
-		 * regtest/testnet will optimise against the mainnet case. */
-		if (generator_get_blockhash(height, heighthash)) {
-			ret = !strncmp(rhash, heighthash, 64);
-			LOGWARNING("Hash for forced possibly stale block, height %d confirms block was %s",
-				   height, ret ? "ACCEPTED" : "REJECTED");
-		}
-	}
-	return ret;
+	return generator_block_active(height, rhash);
 }
 
 static workbase_t *get_workbase(sdata_t *sdata, const int64_t id)
@@ -4966,7 +5044,7 @@ static void block_solve(yyjson_mut_doc *doc)
 
 	if (!workername) {
 		ASPRINTF(&msg, "Block solved by %s!", ckpool.name);
-		LOGWARNING("Solved and confirmed block!");
+		LOGWARNING("Solved and confirmed block (active on a configured node)!");
 	} else {
 		yyjson_mut_doc *user_val, *worker_val;
 		worker_instance_t *worker;
@@ -4974,7 +5052,7 @@ static void block_solve(yyjson_mut_doc *doc)
 		char *s;
 
 		ASPRINTF(&msg, "Block %d solved by %s @ %s!", height, workername, ckpool.name);
-		LOGWARNING("Solved and confirmed block %d by %s%s", height, workername, pbuf);
+		LOGWARNING("Solved and confirmed block %d by %s%s (active on a configured node)", height, workername, pbuf);
 		user = user_by_workername(sdata, workername);
 		worker = get_worker(sdata, user, workername);
 
@@ -5008,7 +5086,7 @@ static void block_reject(yyjson_mut_doc *doc)
 
 	yyjson_mut_obj_get_int(&height, yyjson_mut_doc_get_root(doc), "height");
 
-	LOGWARNING("Submitted, but had block %d rejected", height);
+	LOGWARNING("Block %d not confirmed in active chain; submission and chain status may differ", height);
 }
 
 /* Some upstream pools (like p2pool) don't update stratum often enough and
@@ -7324,54 +7402,39 @@ static bool ipc_submit_block(const workbase_t *wb, const uchar *data, const char
 	return accepted;
 }
 
-/* Fall back to submitting an IPC-templated block over RPC, so a solve never
- * depends on the mining IPC alone. The template's own block supplies the
- * transactions; its header and coinbase are replaced by ours. Returns true if
- * accepted. */
-static bool ipc_rpc_submit_block(const workbase_t *wb, const uchar *data, const char *coinbase,
-				 const int cblen, const uchar *flip32)
+/* Serialize the solved IPC block without contacting the template service. */
+static char *ipc_build_block(const workbase_t *wb, const uchar *data, const char *coinbase,
+			     const int cblen)
 {
-	const uint8_t *p, *end;
-	uchar *tblock = NULL, *wcb;
-	size_t tlen, cbtxlen, rest;
+	const uchar *tblock = wb->ipc_block;
+	size_t rest;
+	uchar *wcb;
 	char *gbt_block, *hex;
-	uint64_t txns;
 	int wl;
 
-	if (unlikely(!wb->tmpl || cblen < 12))
-		return false;
-	if (mining_ipc_template_block(wb->tmpl, &tblock, &tlen)) {
-		LOGWARNING("Failed to fetch template block %d to submit over RPC", wb->height);
-		return false;
+	if (unlikely(!tblock || cblen < 12 || wb->ipc_txcount_len < 1 ||
+		     wb->ipc_txcount_len > 9 || wb->ipc_txns_offset <= 80 + wb->ipc_txcount_len ||
+		     wb->ipc_txns_offset > wb->ipc_block_len)) {
+		LOGWARNING("Missing or invalid cached IPC block %d for serialization", wb->height);
+		return NULL;
 	}
-	/* Skip the template's header, transaction count and its own coinbase */
-	p = tblock + 80;
-	end = tblock + tlen;
-	if (tlen <= 80 || !sv2_read_compact_size(&p, end, &txns) || !txns ||
-	    !sv2_bitcoin_tx_parse(p, end - p, &cbtxlen, NULL, NULL)) {
-		LOGWARNING("Failed to parse template block %d to submit over RPC", wb->height);
-		mining_ipc_block_free(tblock);
-		return false;
-	}
-	p += cbtxlen;
-	rest = end - p;
-
+	rest = wb->ipc_block_len - wb->ipc_txns_offset;
 	wcb = ipc_block_coinbase(wb, coinbase, cblen, &wl);
-	/* Header and transaction count, our coinbase, then the transactions */
-	gbt_block = ckalloc((80 + 9 + wl + rest) * 2 + 1);
+
+	/* Solved header, exact original tx count, solved coinbase, original txs. */
+	gbt_block = ckalloc((80 + wb->ipc_txcount_len + wl + rest) * 2 + 1);
 	hex = gbt_block;
 	__bin2hex(hex, data, 80);
 	hex += 160;
-	__bin2hex(hex, tblock + 80, (p - cbtxlen) - (tblock + 80));
-	hex += strlen(hex);
+	__bin2hex(hex, tblock + 80, wb->ipc_txcount_len);
+	hex += wb->ipc_txcount_len * 2;
 	__bin2hex(hex, wcb, wl);
 	hex += wl * 2;
-	__bin2hex(hex, p, rest);
+	__bin2hex(hex, tblock + wb->ipc_txns_offset, rest);
+	hex[rest * 2] = '\0';
 	dealloc(wcb);
-	mining_ipc_block_free(tblock);
 
-	LOGWARNING("Submitting block %d over RPC", wb->height);
-	return local_block_submit(gbt_block, flip32, wb->height);
+	return gbt_block;
 }
 #endif
 
@@ -7413,6 +7476,30 @@ static bool add_solved_block(sdata_t *sdata, const uchar *hash)
 	return ret;
 }
 
+/* Regtest lab: the workbase network_diff is floored at one for
+ * share accounting. It must not be used as the consensus PoW target.
+ * nbits is the big-endian compact target in headerbin; SHA256d hash
+ * is little-endian for Bitcoin's unsigned 256-bit comparison. */
+static bool regtest_pow_valid(const uchar *hash, const uchar *nbits)
+{
+	uchar target[32] = {};
+	unsigned int shift = nbits[0];
+	int i;
+
+	/* The lab uses 0x207fffff. Reject malformed or out-of-range compact
+	 * targets rather than widening the allowed hash range. */
+	if (shift < 3 || shift > 32 || (nbits[1] & 0x80) ||
+	    !(nbits[1] | nbits[2] | nbits[3]))
+		return false;
+	memcpy(target + 32 - shift, nbits + 1, 3);
+
+	for (i = 0; i < 32; i++) {
+		if (hash[31 - i] != target[i])
+			return hash[31 - i] < target[i];
+	}
+	return true; /* hash == target is a valid proof of work */
+}
+
 /* We should already be holding a wb readcount. Needs to be entered with
  * client holding a ref count. */
 static void
@@ -7433,9 +7520,14 @@ test_blocksolve(const stratum_instance_t *client, const workbase_t *wb, const uc
 	/* Submit anything over 99.9% of the diff in case of rounding errors.
 	 * The share's own workbase sets its target, not the current one, which
 	 * can differ, such as across min difficulty blocks on testnet. */
-	network_diff = wb->network_diff * 0.999;
-	if (likely(diff < network_diff))
-		return;
+	if (unlikely(ckpool.regtest && !wb->proxy)) {
+		if (!regtest_pow_valid(hash, (const uchar *)wb->headerbin + 72))
+			return;
+	} else {
+		network_diff = wb->network_diff * 0.999;
+		if (likely(diff < network_diff))
+			return;
+	}
 
 	/* Never submit a block whose miner supplied ntime is outside the window
 	 * bitcoind will accept - it would be rejected and the reward lost. The
@@ -7462,15 +7554,17 @@ test_blocksolve(const stratum_instance_t *client, const workbase_t *wb, const uc
 	sprintf(cdfield, "%lu,%lu", ts_now.tv_sec, ts_now.tv_nsec);
 
 #ifdef HAVE_CAPNP
-	/* IPC blocks are submitted via the mining interface, not by assembling
-	 * the block hex, so just derive the block hash here. */
+	/* IPC submission still uses the mining interface first, but serialize
+	 * the complete block now so recovery does not depend on that service. */
 	if (wb->ipc) {
 		flip_32(flip32, hash);
 		__bin2hex(blockhash, flip32, 32);
-		gbt_block = NULL;
+		gbt_block = ipc_build_block(wb, data, coinbase, cblen);
 	} else
 #endif
 		gbt_block = process_block(wb, coinbase, cblen, data, hash, flip32, blockhash);
+	if (gbt_block)
+		save_pending_block(gbt_block, flip32, wb->height);
 	send_node_block(sdata, client->enonce1, nonce, nonce2, ntime32, version_mask,
 			wb->id, diff, client->id, coinbase, cblen, data);
 
@@ -7516,8 +7610,20 @@ test_blocksolve(const stratum_instance_t *client, const workbase_t *wb, const uc
 		bool duplicate = false;
 
 		ret = ipc_submit_block(wb, data, coinbase, cblen, ntime32, &duplicate);
-		if (!ret && !duplicate)
-			ret = ipc_rpc_submit_block(wb, data, coinbase, cblen, flip32);
+		if (!ret && !duplicate && gbt_block) {
+			LOGWARNING("Submitting block %d over RPC from cached IPC template", wb->height);
+			ret = local_block_submit(gbt_block, flip32, wb->height);
+		} else {
+			char rhash[68];
+			uchar swap256[32];
+
+			free(gbt_block);
+			/* IPC acceptance/duplicate is also not a chain confirmation.
+			 * Use display byte order, as in local_block_submit(). */
+			swap_256(swap256, flip32);
+			__bin2hex(rhash, swap256, 32);
+			ret = generator_block_active(wb->height, rhash);
+		}
 	} else
 #endif
 		ret = local_block_submit(gbt_block, flip32, wb->height);

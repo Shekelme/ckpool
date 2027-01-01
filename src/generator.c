@@ -438,63 +438,88 @@ static void clear_unix_msg(unix_msg_t **umsg)
 	}
 }
 
-/* How long to keep resubmitting a block that no bitcoind answered, such as
- * across a node restart, and the cap on the delay between attempts. */
+/* Retry budget for an unresolved block submission. This bounds the
+ * retry loop, not an individual synchronous RPC call. */
 #define BLOCK_SUBMIT_SECS 300
 #define BLOCK_SUBMIT_MAX_DELAY 10
 
-/* Submit a solved block to the current bitcoind and, failing that, every other
- * configured one. A block that no node answered is retried with increasing
- * delays rather than dropped, since the whole reward depends on it. Returns 1
- * if any node accepted it, 0 if a node answered and rejected it, and -1 if no
- * node answered within BLOCK_SUBMIT_SECS. This blocks the calling thread for
- * as long as it takes. */
+/* Use the monotonic clock so a wall-clock correction cannot indefinitely
+ * extend or prematurely terminate the retry budget. */
+static int64_t block_submit_ms(void)
+{
+	ts_t now;
+
+	cksleep_prepare_r(&now);
+	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* Return 1 if any server accepted, 0 if all configured servers explicitly
+ * rejected in the same round, -1 if submission remains unresolved.
+ * A missing current server must not prevent direct RPC to configured nodes.
+ * A rejection from one server is not a verdict from an unreachable peer. */
 int generator_submitblock(const char *buf)
 {
 	gdata_t *gdata = ckpool.gdata;
-	int i, ret, delay = 1;
-	server_instance_t *si;
-	bool warn = false;
-	time_t start;
+	const int64_t deadline = block_submit_ms() + BLOCK_SUBMIT_SECS * 1000LL;
+	int delay = 1;
 
-	while (unlikely(!(si = gdata->current_si))) {
-		if (!warn)
-			LOGWARNING("No live current server in generator_blocksubmit! Resubmitting indefinitely!");
-		warn = true;
-		cksleep_ms(10);
+	if (unlikely(!ckpool.servers || ckpool.btcds < 1)) {
+		LOGEMERG("FAILED TO SUBMIT BLOCK: no configured bitcoinds");
+		return -1;
 	}
+
 	LOGNOTICE("Submitting block data!");
-	start = time(NULL);
-	while (42) {
-		ret = submit_block(&si->cs, buf);
-		if (ret > 0)
-			return ret;
+	do {
+		server_instance_t *si = gdata ? gdata->current_si : NULL;
+		bool unresolved = false;
+		int i, ret, attempted = 0;
+		int64_t left;
+
+		/* Prefer the current server, when there is one. Take a single
+		 * snapshot per round and never dereference a NULL pointer. */
+		if (si) {
+			attempted++;
+			ret = submit_block(&si->cs, buf);
+			if (ret > 0)
+				return ret;
+			if (ret < 0)
+				unresolved = true;
+		}
+
+		/* Always give every other configured server a chance, including
+		 * servers not currently marked alive by the template service. */
 		for (i = 0; i < ckpool.btcds; i++) {
 			server_instance_t *other = ckpool.servers[i];
-			int oret;
 
+			if (!other) {
+				unresolved = true;
+				continue;
+			}
 			if (other == si)
 				continue;
+			attempted++;
 			LOGWARNING("Submitting block data to bitcoind %s:%s",
 				   other->cs.url, other->cs.port);
-			oret = submit_block(&other->cs, buf);
-			if (oret > 0)
-				return oret;
-			if (!oret)
-				ret = 0;
+			ret = submit_block(&other->cs, buf);
+			if (ret > 0)
+				return ret;
+			if (ret < 0)
+				unresolved = true;
 		}
-		/* A node has seen the block and judged it */
-		if (!ret)
-			return ret;
-		if (time(NULL) - start >= BLOCK_SUBMIT_SECS)
+
+		if (attempted && !unresolved)
+			return 0;
+
+		left = deadline - block_submit_ms();
+		if (left <= 0)
 			break;
-		LOGWARNING("No bitcoind answered block submission, retrying in %d seconds", delay);
-		sleep(delay);
+		LOGWARNING("Block submission unresolved, retrying in at most %d seconds", delay);
+		cksleep_ms((int)MIN(left, delay * 1000LL));
 		delay = MIN(delay * 2, BLOCK_SUBMIT_MAX_DELAY);
-		/* Pick up any failover to a live server in the meantime */
-		si = gdata->current_si;
-	}
-	LOGEMERG("FAILED TO SUBMIT BLOCK: no bitcoind answered for %d seconds", BLOCK_SUBMIT_SECS);
+	} while (block_submit_ms() < deadline);
+
+	LOGEMERG("FAILED TO SUBMIT BLOCK: unresolved after retry budget of %d seconds",
+		 BLOCK_SUBMIT_SECS);
 	return -1;
 }
 
@@ -524,6 +549,44 @@ bool generator_get_blockhash(int height, char *hash)
 	}
 	cs = &si->cs;
 	return get_blockhash(cs, height, hash);
+}
+
+/* A submitblock result (including duplicate) is not evidence that the block
+ * is in the active chain. Check the actual hash at this height, including
+ * backup servers when the template server failed over or has another tip.
+ * A match is a snapshot on a configured node, not network-wide finality. */
+bool generator_block_active(int height, const char *hash)
+{
+	gdata_t *gdata = ckpool.gdata;
+	server_instance_t *current = gdata ? gdata->current_si : NULL;
+	char heighthash[68];
+	bool answered = false;
+	int i;
+
+	if (height < 1 || !hash || strlen(hash) != 64 || !ckpool.servers)
+		return false;
+
+	/* Prefer the current node, then every other configured node. */
+	for (i = -1; i < ckpool.btcds; i++) {
+		server_instance_t *si = i < 0 ? current : ckpool.servers[i];
+
+		if (!si || (i >= 0 && si == current))
+			continue;
+		if (!get_blockhash(&si->cs, height, heighthash))
+			continue;
+		answered = true;
+		if (!strcmp(hash, heighthash)) {
+			LOGWARNING("Block %d %s verified in active chain on bitcoind %s:%s",
+				   height, hash, si->cs.url, si->cs.port);
+			return true;
+		}
+	}
+	if (answered)
+		LOGWARNING("Block %d %s not in active chain on responding bitcoinds",
+			   height, hash);
+	else
+		LOGWARNING("Block %d %s active-chain status unavailable", height, hash);
+	return false;
 }
 
 static void gen_loop(proc_instance_t *pi)

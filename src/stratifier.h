@@ -86,6 +86,12 @@ struct genwork {
 
 	bool ipc; /* This workbase came from the mining IPC interface */
 	void *tmpl; /* mining_block_template* handle used to submit an IPC block */
+	/* Immutable, owned serialised template, captured before publishing the job.
+	 * The block remains reconstructible when the IPC handle is unusable. */
+	uchar *ipc_block;
+	size_t ipc_block_len;
+	size_t ipc_txcount_len;
+	size_t ipc_txns_offset;
 	uchar coinbase_witness[32]; /* coinbase witness reserved value for IPC submit */
 
 	bool incomplete; /* This is a remote workinfo without all the txn data */
